@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Générateur de Ligne de Basse</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1a202c;
+            color: #e2e8f0;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 1rem;
+            box-sizing: border-box;
+        }
+        .container {
+            background-color: #2d3748;
+            padding: 2rem;
+            border-radius: 1rem;
+            box-shadow: 0 10px 15px rgba(0, 0, 0, 0.2);
+            text-align: center;
+            width: 100%;
+            max-width: 600px;
+        }
+        .button {
+            background-color: #4299e1;
+            color: white;
+            padding: 0.75rem 1.5rem;
+            border-radius: 0.5rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color 0.2s ease-in-out;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            border: none;
+        }
+        .button:hover:not(:disabled) {
+            background-color: #3182ce;
+        }
+        .button:active:not(:disabled) {
+            background-color: #2b6cb0;
+            transform: translateY(1px);
+        }
+        .button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        .current-and-next-scale-display {
+            display: flex;
+            justify-content: center;
+            align-items: baseline;
+            margin-bottom: 2rem;
+            flex-wrap: wrap;
+        }
+        .scale-display {
+            font-size: 2.5rem;
+            font-weight: 700;
+            color: #63b3ed;
+            margin-right: 1rem;
+            white-space: nowrap;
+            transition: background-color 0.1s ease-out;
+            padding: 0.2rem 0.5rem;
+            border-radius: 0.5rem;
+        }
+        .loading-spinner {
+            border: 4px solid rgba(255, 255, 255, 0.3);
+            border-top: 4px solid #4299e1;
+            border-radius: 50%;
+            width: 30px;
+            height: 30px;
+            animation: spin 1s linear infinite;
+            margin: 1rem auto;
+            display: none;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .tempo-control {
+            margin-top: 1.5rem;
+            margin-bottom: 1.5rem;
+        }
+        .tempo-control label {
+            display: block;
+            margin-bottom: 0.5rem;
+            font-weight: 600;
+        }
+        .tempo-control input[type="range"] {
+            width: 100%;
+            -webkit-appearance: none;
+            height: 8px;
+            background: #4a5568;
+            border-radius: 5px;
+            outline: none;
+            opacity: 0.7;
+            transition: opacity .2s;
+        }
+        .tempo-control input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: #63b3ed;
+            cursor: pointer;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+        }
+        .tempo-control input[type="range"]::-moz-range-thumb {
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: #63b3ed;
+            cursor: pointer;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+        }
+        .next-scale-display {
+            font-size: 1.2rem;
+            font-weight: 600;
+            color: #90cdf4;
+            background-color: rgba(45, 55, 72, 0.6);
+            padding: 0.3rem 0.8rem;
+            border-radius: 0.5rem;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+            white-space: nowrap;
+        }
+        @media (max-width: 480px) {
+            .current-and-next-scale-display {
+                flex-direction: column;
+                align-items: center;
+            }
+            .scale-display {
+                margin-right: 0;
+                margin-bottom: 0.5rem;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1 class="text-3xl font-bold mb-6">Générateur de Ligne de Basse</h1>
+
+        <div class="current-and-next-scale-display">
+            <div id="scaleDisplay" class="scale-display">
+                Cliquez sur "Démarrer"
+            </div>
+            <div id="nextScaleDisplay" class="next-scale-display">
+                N/A
+            </div>
+        </div>
+
+        <div class="tempo-control">
+            <label for="tempoSlider">Tempo: <span id="bpmDisplay">100</span> BPM</label>
+            <input type="range" id="tempoSlider" min="30" max="200" value="100">
+        </div>
+
+        <button id="startButton" class="button w-full mb-4">Démarrer la génération</button>
+        <button id="stopButton" class="button w-full bg-red-500 hover:bg-red-600" disabled>Arrêter la génération</button>
+        <div id="loadingSpinner" class="loading-spinner"></div>
+    </div>
+
+    <script>
+        document.documentElement.addEventListener('mousedown', () => {
+            if (Tone.context.state !== 'running') {
+                Tone.context.resume();
+            }
+        });
+
+        // Synthétiseur pour la basse
+        const bassSynth = new Tone.FMSynth({
+            harmonicity: 0.8,
+            modulationIndex: 5,
+            oscillator: { type: "sine" },
+            envelope: { attack: 0.005, decay: 0.6, sustain: 0.4, release: 1.8 },
+            modulation: { type: "triangle" },
+            modulationEnvelope: { attack: 0.005, decay: 0.2, sustain: 0.0, release: 0.5 }
+        });
+        const bassFilter = new Tone.Filter(4000, "lowpass");
+        const bassReverb = new Tone.Reverb({ decay: 0.05, preDelay: 0.01 });
+        const bassGain = new Tone.Gain(25.0).toDestination();
+        bassSynth.chain(bassFilter, bassReverb, bassGain);
+
+        // Synthétiseur pour les accords
+        const chordSynth = new Tone.PolySynth(Tone.FMSynth, {
+            harmonicity: 3.0,
+            modulationIndex: 10,
+            oscillator: { type: "sine" },
+            envelope: { attack: 0.005, decay: 0.8, sustain: 0.2, release: 1.5 },
+            modulation: { type: "square" },
+            modulationEnvelope: { attack: 0.005, decay: 0.2, sustain: 0.0, release: 0.2 }
+        });
+
+        const chordEQ = new Tone.EQ3({ low: -5, mid: 0, high: 8 });
+        const chordChorus = new Tone.Chorus(2, 3, 0.5);
+        const chordFreeverb = new Tone.Freeverb({ roomSize: 0.4, dampening: 3000 });
+        const chordLimiter = new Tone.Limiter(-6);
+        const chordGain = new Tone.Gain(3.0).toDestination();
+        chordSynth.chain(chordEQ, chordChorus, chordFreeverb, chordLimiter, chordGain);
+
+        // Synthétiseur pour le métronome
+        const metronomeSynth = new Tone.MembraneSynth({
+            pitchDecay: 0.01,
+            octaves: 8,
+            envelope: { attack: 0.001, decay: 0.2, sustain: 0.01, release: 0.1 }
+        }).toDestination();
+
+        // Synthétiseur pour le charleston
+        const hiHatSynth = new Tone.MetalSynth({
+            frequency: 200,
+            envelope: { attack: 0.001, decay: 0.1, release: 0.05 },
+            harmonicity: 5.1, modulationIndex: 32, resonance: 4000, octaves: 1.5
+        }).toDestination();
+
+        // Synthétiseur pour la cymbale
+        const cymbalSynth = new Tone.MetalSynth({
+            frequency: 100, envelope: { attack: 0.001, decay: 1.2, release: 0.5 },
+            harmonicity: 8.5, modulationIndex: 40, resonance: 8000, octaves: 2
+        }).toDestination();
+
+        const startButton = document.getElementById('startButton');
+        const stopButton = document.getElementById('stopButton');
+        const scaleDisplay = document.getElementById('scaleDisplay');
+        const loadingSpinner = document.getElementById('loadingSpinner');
+        const tempoSlider = document.getElementById('tempoSlider');
+        const bpmDisplay = document.getElementById('bpmDisplay');
+        const nextScaleDisplay = document.getElementById('nextScaleDisplay');
+
+        Tone.Transport.bpm.value = Number(tempoSlider.value);
+
+        let currentRootNoteName = 'C';
+        let currentScaleType = 'major';
+        let currentRootChordNotes = ['C3', 'E3', 'G3'];
+        let currentBassNote = 'C3';
+
+        let nextRootNoteName = 'N/A';
+        let nextScaleType = '';
+
+        const allNotes = ["Ab", "A", "A#", "Bb", "B", "C", "C#", "Db", "D", "D#", "Eb", "E", "F", "F#", "Gb", "G", "G#"];
+
+        const chordIntervalsByType = {
+            major: [0, 4, 7],
+            minor: [0, 3, 7],
+            sus2:  [0, 2, 7],
+            sus4:  [0, 5, 7]
+        };
+
+        const scaleLabelsByType = {
+            major: 'Majeur',
+            minor: 'Mineure',
+            sus2:  'sus2',
+            sus4:  'sus4'
+        };
+
+        const allChords = allNotes.flatMap(root =>
+            Object.keys(chordIntervalsByType).map(typeKey => ({ root, typeKey }))
+        );
+
+        let metronomeSequence;
+        let mainLoop;
+
+        // Pioche mélangée (Fisher-Yates) sur l'ensemble des 68 accords
+        let scaleDeck = [];
+        let lastGeneratedKey = null;
+
+        function shuffleArray(array) {
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]];
+            }
+            return array;
+        }
+
+        function refillScaleDeck() {
+            scaleDeck = shuffleArray([...allChords]);
+
+            // Évite que le premier accord du nouveau cycle soit identique au dernier joué
+            if (scaleDeck.length > 1 && lastGeneratedKey) {
+                const topIndex = scaleDeck.length - 1;
+                const topKey = `${scaleDeck[topIndex].root}_${scaleDeck[topIndex].typeKey}`;
+                if (topKey === lastGeneratedKey) {
+                    const swapIndex = Math.floor(Math.random() * topIndex);
+                    [scaleDeck[topIndex], scaleDeck[swapIndex]] = [scaleDeck[swapIndex], scaleDeck[topIndex]];
+                }
+            }
+        }
+
+        function resetScaleDeck() {
+            scaleDeck = [];
+            lastGeneratedKey = null;
+        }
+
+        function generateRandomScale() {
+            if (scaleDeck.length === 0) {
+                refillScaleDeck();
+            }
+            const nextScale = scaleDeck.pop();
+            lastGeneratedKey = `${nextScale.root}_${nextScale.typeKey}`;
+            return nextScale;
+        }
+
+        function getChordNotes(rootNote, typeKey) {
+            const intervals = chordIntervalsByType[typeKey] || chordIntervalsByType.major;
+            const rootMidi = Tone.Midi(rootNote + '3').toMidi();
+            return intervals.map(interval => Tone.Midi(rootMidi + interval).toNote());
+        }
+
+        async function startPlayback() {
+            try {
+                await Tone.start();
+            } catch (e) {
+                console.error("Failed to start Tone.js audio context:", e);
+                scaleDisplay.textContent = 'Erreur audio : Impossible de démarrer le son.';
+                startButton.disabled = false;
+                stopButton.disabled = true;
+                loadingSpinner.style.display = 'none';
+                return;
+            }
+
+            resetScaleDeck();
+
+            startButton.disabled = true;
+            stopButton.disabled = false;
+            loadingSpinner.style.display = 'block';
+            scaleDisplay.textContent = 'Démarrage...';
+            nextScaleDisplay.textContent = '...';
+
+            const initialCurrentScale = generateRandomScale();
+            currentRootNoteName = initialCurrentScale.root;
+            currentScaleType = initialCurrentScale.typeKey;
+            currentRootChordNotes = getChordNotes(currentRootNoteName, currentScaleType);
+            currentBassNote = currentRootNoteName + '3';
+            scaleDisplay.textContent = `${currentRootNoteName} ${scaleLabelsByType[currentScaleType]}`;
+
+            const initialNextScale = generateRandomScale();
+            nextRootNoteName = initialNextScale.root;
+            nextScaleType = initialNextScale.typeKey;
+            nextScaleDisplay.textContent = `${nextRootNoteName} ${scaleLabelsByType[nextScaleType]}`;
+
+            metronomeSequence = new Tone.Sequence((time, beat) => {
+                if (beat === 0) {
+                    metronomeSynth.triggerAttackRelease("G5", "16n", time, 0.4);
+                } else {
+                    metronomeSynth.triggerAttackRelease("C4", "16n", time, 0.2);
+                }
+                hiHatSynth.triggerAttackRelease("C6", "32n", time, 0.1);
+            }, [0, 1, 2, 3], "4n");
+
+            mainLoop = new Tone.Loop((time) => {
+                currentRootNoteName = nextRootNoteName;
+                currentScaleType = nextScaleType;
+                currentRootChordNotes = getChordNotes(currentRootNoteName, currentScaleType);
+                currentBassNote = currentRootNoteName + '3';
+                scaleDisplay.textContent = `${currentRootNoteName} ${scaleLabelsByType[currentScaleType]}`;
+
+                scaleDisplay.style.backgroundColor = 'rgba(99, 179, 237, 0.3)';
+                setTimeout(() => {
+                    scaleDisplay.style.backgroundColor = 'transparent';
+                }, 100);
+
+                const newNextScale = generateRandomScale();
+                nextRootNoteName = newNextScale.root;
+                nextScaleType = newNextScale.typeKey;
+                nextScaleDisplay.textContent = `${nextRootNoteName} ${scaleLabelsByType[nextScaleType]}`;
+
+                cymbalSynth.triggerAttackRelease("C5", "1n", time);
+
+                chordSynth.triggerAttackRelease(currentRootChordNotes, "1n", time);
+                for (let i = 0; i < 4; i++) {
+                    bassSynth.triggerAttackRelease(currentBassNote, "4n", time + Tone.Time("4n").toSeconds() * i);
+                }
+
+                const secondBarTime = time + Tone.Time("1m").toSeconds();
+                chordSynth.triggerAttackRelease(currentRootChordNotes, "1n", secondBarTime);
+                for (let i = 0; i < 4; i++) {
+                    bassSynth.triggerAttackRelease(currentBassNote, "4n", secondBarTime + Tone.Time("4n").toSeconds() * i);
+                }
+            }, "2m");
+
+            Tone.Transport.start();
+            metronomeSequence.start(0);
+            mainLoop.start(0);
+
+            loadingSpinner.style.display = 'none';
+        }
+
+        function stopPlayback() {
+            if (mainLoop && mainLoop.state === 'started') {
+                mainLoop.stop();
+            }
+            if (metronomeSequence && metronomeSequence.state === 'started') {
+                metronomeSequence.stop();
+            }
+
+            Tone.Transport.stop();
+            Tone.Transport.cancel(0);
+
+            startButton.disabled = false;
+            stopButton.disabled = true;
+            scaleDisplay.textContent = 'Cliquez sur "Démarrer"';
+            nextScaleDisplay.textContent = 'N/A';
+            scaleDisplay.style.backgroundColor = 'transparent';
+        }
+
+        startButton.addEventListener('click', startPlayback);
+        stopButton.addEventListener('click', stopPlayback);
+
+        tempoSlider.addEventListener('input', async (event) => {
+            const newBPM = Number(event.target.value);
+            bpmDisplay.textContent = newBPM;
+
+            const wasPlaying = Tone.Transport.state === 'started';
+            if (wasPlaying) {
+                stopPlayback();
+            }
+
+            Tone.Transport.bpm.value = newBPM;
+
+            if (wasPlaying) {
+                await startPlayback();
+            }
+        });
+
+        window.onload = () => {
+            startButton.disabled = false;
+            stopButton.disabled = true;
+            loadingSpinner.style.display = 'none';
+            bpmDisplay.textContent = tempoSlider.value;
+        };
+    </script>
+</body>
+</html>
